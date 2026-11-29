@@ -1,0 +1,22 @@
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "wifi_manager.c"
+        "tempo_logic.c"
+        "tempo_client.c"
+        "pir_sensor.c"
+        "display_logic.c"
+        "display.c"
+    INCLUDE_DIRS
+        "."
+    REQUIRES
+        nvs_flash
+        esp_wifi
+        esp_event
+        esp_netif
+        esp_http_client
+        esp-tls
+        driver
+        esp_timer
+        led_strip
+)

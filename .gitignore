@@ -1,0 +1,22 @@
+# ESP-IDF build & generated files
+build/
+managed_components/
+dependencies.lock
+
+# Local configuration (contains Wi-Fi credentials — NEVER commit!)
+sdkconfig
+sdkconfig.old
+sdkconfig.local
+
+# Host test binary
+test_host/test_logic
+
+# Editor / OS junk
+.vscode/
+.idea/
+.clangd/
+.cache/
+*.swp
+*.swo
+*~
+.DS_Store

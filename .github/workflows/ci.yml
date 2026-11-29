@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  unit-tests:
+    name: Host Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run pure-C unit tests
+        run: make test
+
+  build-firmware:
+    name: Build ESP32-C6 Firmware (ESP-IDF v5.5)
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v5.5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for esp32c6
+        run: |
+          source /opt/esp/idf/export.sh
+          idf.py set-target esp32c6
+          idf.py build

@@ -1,0 +1,127 @@
+menu "Tempo Glow Configuration"
+
+    menu "Wi-Fi Settings"
+        config DOMO_WIFI_SSID
+            string "Wi-Fi SSID"
+            default "myssid"
+            help
+                SSID (network name) of the Wi-Fi access point to connect to.
+
+        config DOMO_WIFI_PASSWORD
+            string "Wi-Fi Password"
+            default "mypassword"
+            help
+                Wi-Fi password (WPA2/WPA3). Leave empty for open networks.
+    endmenu
+
+    menu "LED Matrix (WS2812B 8x8)"
+        config DOMO_LED_GPIO
+            int "WS2812B Data GPIO"
+            range 0 30
+            default 2
+            help
+                GPIO pin connected to the WS2812B 8x8 matrix DIN pin.
+
+        choice DOMO_LED_ROTATION
+            prompt "Matrix Rotation"
+            default DOMO_LED_ROTATION_180
+            help
+                Physical orientation of the 8x8 LED matrix.
+            config DOMO_LED_ROTATION_0
+                bool "0 degrees (normal)"
+            config DOMO_LED_ROTATION_90
+                bool "90 degrees clockwise"
+            config DOMO_LED_ROTATION_180
+                bool "180 degrees (upside-down, matches v1 orientation=1)"
+            config DOMO_LED_ROTATION_270
+                bool "270 degrees clockwise"
+        endchoice
+
+        config DOMO_LED_SERPENTINE
+            bool "Serpentine (zig-zag) row wiring"
+            default n
+            help
+                Enable if odd rows on your 8x8 matrix are wired right-to-left.
+                Leave disabled for linear row-major matrices (matches v1).
+
+        config DOMO_LED_BRIGHTNESS_ACTIVE
+            int "Active (presence detected) brightness (%)"
+            range 5 100
+            default 45
+            help
+                Display brightness percentage when someone is passing by.
+
+        config DOMO_LED_BRIGHTNESS_DIM
+            int "Idle (dimmed) brightness (%)"
+            range 0 100
+            default 6
+            help
+                Display brightness percentage when no presence is detected.
+                Set to 0 to turn the display completely off when idle.
+
+        config DOMO_LED_FADE_IN_MS
+            int "Undim fade-in duration (ms)"
+            range 50 5000
+            default 500
+            help
+                Duration of the smooth fade-up when motion is detected.
+
+        config DOMO_LED_FADE_OUT_MS
+            int "Dim fade-out duration (ms)"
+            range 100 10000
+            default 1800
+            help
+                Duration of the smooth fade-down after the presence hold timer expires.
+    endmenu
+
+    menu "PIR Motion Sensor (HC-SR501)"
+        config DOMO_PIR_ENABLED
+            bool "Enable HC-SR501 PIR sensor"
+            default y
+            help
+                When enabled, the display brightens on detected motion and dims
+                after the hold timeout. When disabled, the display stays at active brightness.
+
+        config DOMO_PIR_GPIO
+            int "HC-SR501 Data GPIO"
+            depends on DOMO_PIR_ENABLED
+            range 0 30
+            default 4
+            help
+                GPIO pin connected to the HC-SR501 OUT pin (active HIGH, 3.3V).
+
+        config DOMO_PIR_HOLD_SECONDS
+            int "Presence hold time (seconds)"
+            depends on DOMO_PIR_ENABLED
+            range 5 600
+            default 20
+            help
+                How long the display remains bright after the PIR sensor stops
+                detecting motion before smoothly dimming down.
+
+        config DOMO_PIR_WARMUP_SECONDS
+            int "Sensor warm-up delay (seconds)"
+            depends on DOMO_PIR_ENABLED
+            range 0 60
+            default 5
+            help
+                Initial warm-up period after boot during which spurious PIR triggers
+                are ignored while the HC-SR501 stabilizes.
+    endmenu
+
+    menu "EDF Tempo API & Time"
+        config DOMO_TEMPO_BASE_URL
+            string "Tempo API base URL"
+            default "https://www.api-couleur-tempo.fr/api/jourTempo"
+            help
+                Base URL for the Tempo JSON API. The firmware queries
+                <base>/today and <base>/tomorrow.
+
+        config DOMO_NTP_SERVER
+            string "SNTP server"
+            default "fr.pool.ntp.org"
+            help
+                NTP server used to synchronize the clock for France Tempo schedule awareness.
+    endmenu
+
+endmenu

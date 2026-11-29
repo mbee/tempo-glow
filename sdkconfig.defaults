@@ -1,0 +1,18 @@
+# ESP-IDF defaults for tempo-glow (ESP32-C6)
+CONFIG_IDF_TARGET="esp32c6"
+
+# Large single-app partition (1.5 MB factory app) — fits on 2 MB+ ESP32-C6 flash
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+
+# Optimize binary size (-Os)
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
+# Full Mozilla root CA bundle for HTTPS requests (api-couleur-tempo.fr)
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+
+# Enable LWIP SNTP time sync
+CONFIG_LWIP_SNTP_MAX_SERVERS=2
+
+# Compiler warnings as clean diagnostics
+CONFIG_COMPILER_WARN_WRITE_STRINGS=y
