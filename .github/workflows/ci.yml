@@ -23,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build for esp32c6
+        shell: bash
         run: |
           source /opt/esp/idf/export.sh
           idf.py set-target esp32c6
