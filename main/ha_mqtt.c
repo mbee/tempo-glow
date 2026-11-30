@@ -134,6 +134,11 @@ static void publish_all_discovery(void) {
         cJSON *effects = cJSON_AddArrayToObject(c, "effect_list");
         cJSON_AddItemToArray(effects, cJSON_CreateString("Tempo"));
         cJSON_AddItemToArray(effects, cJSON_CreateString("Solid"));
+        cJSON_AddItemToArray(effects, cJSON_CreateString("Smile"));
+        cJSON_AddItemToArray(effects, cJSON_CreateString("Wink"));
+        cJSON_AddItemToArray(effects, cJSON_CreateString("Love"));
+        cJSON_AddItemToArray(effects, cJSON_CreateString("Cool"));
+        cJSON_AddItemToArray(effects, cJSON_CreateString("Party"));
         publish_discovery_entity("light", "matrix", c);
     }
     /* 5. Active Brightness Number */
@@ -265,7 +270,9 @@ static void handle_light_cmd(const char *data) {
         if (v < 0) v = 0;
         if (v > 255) v = 255;
         next.ha_brightness = (uint8_t)v;
-        next.solid_mode = true;
+        if (next.effect == DISPLAY_EFFECT_TEMPO) {
+            next.effect = DISPLAY_EFFECT_SOLID;
+        }
     }
     cJSON *col = cJSON_GetObjectItemCaseSensitive(root, "color");
     if (cJSON_IsObject(col)) {
@@ -276,15 +283,14 @@ static void handle_light_cmd(const char *data) {
             next.solid_color.r = (uint8_t)r->valueint;
             next.solid_color.g = (uint8_t)g->valueint;
             next.solid_color.b = (uint8_t)b->valueint;
-            next.solid_mode = true;
+            next.effect = DISPLAY_EFFECT_SOLID;
         }
     }
     cJSON *eff = cJSON_GetObjectItemCaseSensitive(root, "effect");
     if (cJSON_IsString(eff)) {
-        if (strcmp(eff->valuestring, "Tempo") == 0) {
-            next.solid_mode = false;
-        } else if (strcmp(eff->valuestring, "Solid") == 0) {
-            next.solid_mode = true;
+        display_effect_t parsed;
+        if (display_effect_from_name(eff->valuestring, &parsed)) {
+            next.effect = parsed;
         }
     }
 
@@ -512,7 +518,7 @@ esp_err_t ha_mqtt_start(const ha_mqtt_config_t *config) {
     s_ha.bright_dim = config->initial_brightness_dim;
     s_ha.pir_hold_sec = config->initial_pir_hold_sec;
     s_ha.last_light.power_on = true;
-    s_ha.last_light.solid_mode = false;
+    s_ha.last_light.effect = DISPLAY_EFFECT_TEMPO;
     s_ha.last_light.ha_brightness = (uint8_t)((s_ha.bright_act * 255U) / 100U);
     s_ha.last_light.solid_color = (rgb8_t){255, 255, 255};
     strncpy(s_ha.last_ota.installed_version, s_ha.sw_version, sizeof(s_ha.last_ota.installed_version) - 1);
@@ -600,7 +606,7 @@ void ha_mqtt_publish_light(const display_light_state_t *light) {
              light->power_on ? "ON" : "OFF",
              light->ha_brightness,
              light->solid_color.r, light->solid_color.g, light->solid_color.b,
-             light->solid_mode ? "Solid" : "Tempo");
+             display_effect_name(light->effect));
     pub_str(s_ha.topic_light_state, buf, true);
 }
 

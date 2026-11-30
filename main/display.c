@@ -62,6 +62,108 @@ static const rgb8_t k_col_stale_dot     = {200, 70, 0};
 static const rgb8_t k_col_ota_bar       = {0, 200, 255};
 static const rgb8_t k_col_ota_done      = {0, 255, 80};
 
+/* Multi-color smiley palette */
+static const rgb8_t k_smiley_palette[] = {
+    {0, 0, 0},       /* 0: '.' off / high-contrast eyes & mouth */
+    {255, 185, 0},   /* 1: 'Y' warm golden smiley face */
+    {255, 50, 95},   /* 2: 'P' rosy pink cheeks */
+    {255, 18, 25},   /* 3: 'R' bright red hearts / tongue */
+    {0, 60, 210},    /* 4: 'B' sunglasses frame */
+    {0, 210, 255},   /* 5: 'C' sunglasses cyan lens */
+    {255, 255, 255}, /* 6: 'W' white glint */
+    {130, 55, 0},    /* 7: 'O' soft wink crease */
+};
+
+static rgb8_t smiley_char_color(char ch) {
+    switch (ch) {
+        case 'Y': return k_smiley_palette[1];
+        case 'P': return k_smiley_palette[2];
+        case 'R': return k_smiley_palette[3];
+        case 'B': return k_smiley_palette[4];
+        case 'C': return k_smiley_palette[5];
+        case 'W': return k_smiley_palette[6];
+        case 'O': return k_smiley_palette[7];
+        default:  return k_smiley_palette[0];
+    }
+}
+
+static const char *k_art_smile[8] = {
+    "..YYYY..",
+    ".YYYYYY.",
+    "YY.YY.YY",
+    "YYYYYYYY",
+    "YP.YY.PY",
+    "YYY..YYY",
+    ".YYYYYY.",
+    "..YYYY..",
+};
+
+static const char *k_art_wink[8] = {
+    "..YYYY..",
+    ".YYYYYY.",
+    "YY.YYOYY",
+    "YYYYYYYY",
+    "YP.YY.PY",
+    "YYY..RYY",
+    ".YYYYRY.",
+    "..YYYY..",
+};
+
+static const char *k_art_love[8] = {
+    "..YYYY..",
+    "R.RYYR.R",
+    "RRRYYRRR",
+    ".R.YY.R.",
+    "YY.YY.YY",
+    "YYY..YYY",
+    ".YYYYYY.",
+    "..YYYY..",
+};
+
+static const char *k_art_cool[8] = {
+    "..YYYY..",
+    ".YYYYYY.",
+    "BWCBBWCB",
+    "YCCYYCCY",
+    "YYYYYYYY",
+    "YYY...YY",
+    ".YYYYYY.",
+    "..YYYY..",
+};
+
+static const rgb8_t k_confetti_colors[6] = {
+    {255, 30, 120}, /* magenta */
+    {0, 220, 255},  /* cyan */
+    {60, 255, 70},  /* lime */
+    {255, 110, 0},  /* orange */
+    {170, 50, 255}, /* violet */
+    {255, 255, 80}, /* sparkle yellow */
+};
+
+const char *display_effect_name(display_effect_t effect) {
+    switch (effect) {
+        case DISPLAY_EFFECT_SOLID: return "Solid";
+        case DISPLAY_EFFECT_SMILE: return "Smile";
+        case DISPLAY_EFFECT_WINK:  return "Wink";
+        case DISPLAY_EFFECT_LOVE:  return "Love";
+        case DISPLAY_EFFECT_COOL:  return "Cool";
+        case DISPLAY_EFFECT_PARTY: return "Party";
+        default:                   return "Tempo";
+    }
+}
+
+bool display_effect_from_name(const char *name, display_effect_t *out) {
+    if (!name || !out) return false;
+    if (strcmp(name, "Tempo") == 0) { *out = DISPLAY_EFFECT_TEMPO; return true; }
+    if (strcmp(name, "Solid") == 0) { *out = DISPLAY_EFFECT_SOLID; return true; }
+    if (strcmp(name, "Smile") == 0) { *out = DISPLAY_EFFECT_SMILE; return true; }
+    if (strcmp(name, "Wink")  == 0) { *out = DISPLAY_EFFECT_WINK;  return true; }
+    if (strcmp(name, "Love")  == 0) { *out = DISPLAY_EFFECT_LOVE;  return true; }
+    if (strcmp(name, "Cool")  == 0) { *out = DISPLAY_EFFECT_COOL;  return true; }
+    if (strcmp(name, "Party") == 0) { *out = DISPLAY_EFFECT_PARTY; return true; }
+    return false;
+}
+
 typedef struct {
     bool active;
     char text[NOTIFY_MAX_TEXT_LEN];
@@ -136,6 +238,80 @@ static void fb_draw_icon(rgb8_t fb[MATRIX_LEDS], display_icon_t icon, int x_offs
     }
 }
 
+static void fb_draw_smiley_art(rgb8_t fb[MATRIX_LEDS],
+                               const char *art[8],
+                               float brightness_pct,
+                               float red_boost) {
+    for (int y = 0; y < 8; y++) {
+        for (int x = 0; x < 8; x++) {
+            char ch = art[y][x];
+            if (ch == '.') {
+                continue;
+            }
+            float br = (ch == 'R') ? (brightness_pct * red_boost) : brightness_pct;
+            if (br > 100.0f) br = 100.0f;
+            fb_set(fb, x, y, display_scale_rgb(smiley_char_color(ch), br));
+        }
+    }
+}
+
+static void render_smiley(rgb8_t fb[MATRIX_LEDS],
+                          display_effect_t effect,
+                          float brightness_pct,
+                          int64_t now_us) {
+    int64_t ms = now_us / 1000LL;
+    switch (effect) {
+        case DISPLAY_EFFECT_SMILE:
+            fb_draw_smiley_art(fb, k_art_smile, brightness_pct, 1.0f);
+            break;
+
+        case DISPLAY_EFFECT_WINK: {
+            /* Open smile for 2.1s, cheeky wink + red tongue for 0.7s */
+            bool winking = ((ms % 2800LL) >= 2100LL);
+            fb_draw_smiley_art(fb, winking ? k_art_wink : k_art_smile, brightness_pct, 1.0f);
+            break;
+        }
+
+        case DISPLAY_EFFECT_LOVE: {
+            /* Gently pulsing red heart eyes */
+            float phase = (float)(ms % 1200LL) / 1200.0f;
+            float pulse = 0.65f + 0.55f * (0.5f - 0.5f * cosf(phase * 6.2831853f));
+            fb_draw_smiley_art(fb, k_art_love, brightness_pct, pulse);
+            break;
+        }
+
+        case DISPLAY_EFFECT_COOL:
+            fb_draw_smiley_art(fb, k_art_cool, brightness_pct, 1.0f);
+            break;
+
+        case DISPLAY_EFFECT_PARTY: {
+            fb_draw_smiley_art(fb, k_art_smile, brightness_pct, 1.0f);
+            /* Twinkling rainbow confetti in the 4 outer corners around the round face */
+            static const px_t corners[8] = {
+                {0, 0}, {1, 0}, {6, 0}, {7, 0},
+                {0, 7}, {1, 7}, {6, 7}, {7, 7},
+            };
+            int tick = (int)(ms / 220LL);
+            for (int i = 0; i < 8; i++) {
+                if (((tick + i * 3) % 4) < 2) {
+                    rgb8_t c = k_confetti_colors[(tick + i) % 6];
+                    fb_set(fb, corners[i].x, corners[i].y, display_scale_rgb(c, brightness_pct));
+                }
+            }
+            break;
+        }
+
+        default:
+            break;
+    }
+}
+
+static bool effect_is_animated(display_effect_t eff) {
+    return (eff == DISPLAY_EFFECT_WINK ||
+            eff == DISPLAY_EFFECT_LOVE ||
+            eff == DISPLAY_EFFECT_PARTY);
+}
+
 static float compute_desired_brightness_locked(void) {
     if (s_disp.ota_progress_pct >= 0) {
         return (float)s_disp.cfg.brightness_active_pct;
@@ -146,7 +322,7 @@ static float compute_desired_brightness_locked(void) {
     if (!s_disp.light.power_on) {
         return 0.0f;
     }
-    if (s_disp.light.solid_mode) {
+    if (s_disp.light.effect != DISPLAY_EFFECT_TEMPO) {
         return ((float)s_disp.light.ha_brightness / 255.0f) * 100.0f;
     }
     return s_disp.presence_active ? (float)s_disp.cfg.brightness_active_pct
@@ -261,13 +437,15 @@ static void render_frame(const tempo_state_t *tempo,
         if (!render_notification(fb, notify, brightness_pct, now_us)) {
             *out_notify_finished = true;
         }
-    } else if (light->solid_mode) {
+    } else if (light->effect == DISPLAY_EFFECT_SOLID) {
         rgb8_t c = display_scale_rgb(light->solid_color, brightness_pct);
         for (int y = 0; y < MATRIX_HEIGHT; y++) {
             for (int x = 0; x < MATRIX_WIDTH; x++) {
                 fb_set(fb, x, y, c);
             }
         }
+    } else if (light->effect != DISPLAY_EFFECT_TEMPO) {
+        render_smiley(fb, light->effect, brightness_pct, now_us);
     } else if (!tempo->has_data) {
         /* Booting / waiting for initial Wi-Fi & Tempo fetch: smooth breathing 2x2 center */
         float phase = (float)((now_us / 1000LL) % 1600LL) / 1600.0f;
@@ -357,8 +535,14 @@ static void display_task(void *arg) {
             s_disp.dirty = true;
         }
 
-        if (s_disp.notify.active ||
-            (s_disp.ota_progress_pct < 0 && !s_disp.light.solid_mode && !s_disp.tempo.has_data)) {
+        bool tempo_booting = (s_disp.ota_progress_pct < 0 &&
+                              s_disp.light.effect == DISPLAY_EFFECT_TEMPO &&
+                              !s_disp.tempo.has_data);
+        bool smiley_anim = (s_disp.ota_progress_pct < 0 &&
+                            s_disp.light.power_on &&
+                            effect_is_animated(s_disp.light.effect));
+
+        if (s_disp.notify.active || tempo_booting || smiley_anim) {
             animating = true;
             s_disp.dirty = true;
         }
@@ -416,7 +600,7 @@ esp_err_t display_start(const display_config_t *config) {
     s_disp.ota_progress_pct = -1;
 
     s_disp.light.power_on = true;
-    s_disp.light.solid_mode = false;
+    s_disp.light.effect = DISPLAY_EFFECT_TEMPO;
     s_disp.light.ha_brightness = (uint8_t)((config->brightness_active_pct * 255U) / 100U);
     s_disp.light.solid_color = (rgb8_t){255, 255, 255};
 

@@ -22,12 +22,28 @@ typedef struct {
     uint32_t fade_out_ms;          /* Smooth dim transition duration */
 } display_config_t;
 
+typedef enum {
+    DISPLAY_EFFECT_TEMPO = 0,
+    DISPLAY_EFFECT_SOLID,
+    DISPLAY_EFFECT_SMILE,
+    DISPLAY_EFFECT_WINK,
+    DISPLAY_EFFECT_LOVE,
+    DISPLAY_EFFECT_COOL,
+    DISPLAY_EFFECT_PARTY,
+} display_effect_t;
+
 typedef struct {
     bool power_on;          /* HA Light ON/OFF */
-    bool solid_mode;        /* false = Tempo mode, true = HA Solid RGB mode */
-    uint8_t ha_brightness;  /* 0..255 (used in Solid mode) */
+    display_effect_t effect;
+    uint8_t ha_brightness;  /* 0..255 (used in Solid / Smiley effects) */
     rgb8_t solid_color;
 } display_light_state_t;
+
+/**
+ * Convert between display_effect_t and its Home Assistant effect name.
+ */
+const char *display_effect_name(display_effect_t effect);
+bool display_effect_from_name(const char *name, display_effect_t *out);
 
 /**
  * Initialize the 8x8 WS2812B LED matrix and start the smooth renderer task.

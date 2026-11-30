@@ -25,7 +25,7 @@ It connects to Wi-Fi, fetches **today's** and **tomorrow's** French EDF Tempo co
   - Gamma-corrected 50 FPS smoothstep fade-in (~500 ms) and fade-out (~1.8 s) between idle dim brightness (default **6%**, or `0%` for off) and active brightness (default **45%**).
   - Sleeps at 0% CPU and zero RMT traffic once steady state is reached.
 - **Home Assistant Native Integration (MQTT Auto-Discovery)** — zero custom HA plugin needed:
-  - Exposes **PIR Motion** (`binary_sensor`), **Tempo Today / Tomorrow** (`sensor`), **Matrix Light** (RGB + brightness + `Tempo`/`Solid` effects), **Active/Dim Brightness & PIR Hold** (`number`), **Send Message** (`text`), **Firmware Update** (`update`), and **Check Updates / Reboot** (`button`).
+  - Exposes **PIR Motion** (`binary_sensor`), **Tempo Today / Tomorrow** (`sensor`), **Matrix Light** (RGB + brightness + `Tempo` / `Solid` / colorful animated smiley effects: `Smile`, `Wink`, `Love`, `Cool`, `Party`), **Active/Dim Brightness & PIR Hold** (`number`), **Send Message** (`text`), **Firmware Update** (`update`), and **Check Updates / Reboot** (`button`).
   - Supports scrolling short text alerts (crisp 5×7 font with French accent normalization + `°` symbol) and built-in 8×8 icons (`bell`, `mail`, `warn`, `check`, `heart`, `washer`).
   - Still works **100% standalone** if MQTT is unconfigured or Home Assistant is offline.
 - **Dual-Slot OTA Updates with Automatic Rollback**:
