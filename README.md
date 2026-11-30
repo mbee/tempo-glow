@@ -99,25 +99,63 @@ make flash-monitor PORT=/dev/ttyACM0
 
 > `sdkconfig` is git-ignored so your credentials are never committed. On first boot, the firmware seeds your credentials into the **`nvs`** partition so future OTA updates (including generic GitHub Release binaries) preserve them automatically.
 
-### 2. Over-The-Air (OTA) Updates
+### 2. OTA User Guide
 
-#### Local Wi-Fi Push
+Once the 4 MB dual-OTA partition table has been flashed over USB once, all future updates can be performed over Wi-Fi without opening your enclosure or plugging in USB.
+
+#### How Dual-Slot OTA & Credentials Work
+- Your ESP32-C6 flash is split into **`nvs`** (credentials & settings), **`otadata`**, **`ota_0`** (1.875 MB), and **`ota_1`** (1.875 MB).
+- New firmware is always written to the **inactive** slot while the current firmware keeps running.
+- On reboot, the bootloader boots the new slot in `PENDING_VERIFY` state. Once Wi-Fi and core peripherals initialize cleanly, Tempo Glow marks the image valid (`esp_ota_mark_app_valid_cancel_rollback()`). If a broken image crashes before Wi-Fi connects, the bootloader **automatically rolls back** to the previous working slot.
+- Your Wi-Fi, MQTT, and OTA token live in **`nvs`** (never touched by OTA), so flashing a credential-free binary from GitHub Releases preserves all your settings.
+
+#### Check Device Status & Active Partition
+```bash
+curl http://tempo-glow.local/health
+```
+Example response:
+```json
+{"app":"tempo-glow","version":"1.0.0","latest_version":"1.0.0","update_available":false,"partition":"ota_0","uptime_s":142}
+```
+*(If `.local` mDNS does not resolve on your network, replace `tempo-glow.local` with the ESP32's IP address.)*
+
+#### Method A — Local Wi-Fi Push OTA (`make ota`)
+Ideal for rapid local development and testing changes:
 ```bash
 make ota OTA_HOST=tempo-glow.local OTA_TOKEN=your-secret-token
 ```
+What happens:
+1. Compiles `build/tempo-glow.bin` inside the ESP-IDF container.
+2. Streams the binary via `POST http://tempo-glow.local/ota` with header `X-OTA-Token`.
+3. The 8×8 LED matrix displays a **cyan progress bar** filling all 64 LEDs row-by-row, flashes green at 100%, and reboots into the new slot (~5 seconds total).
 
-#### GitHub Releases OTA
-Push a version tag (e.g. `git tag v1.1.0 && git push --tags`). GitHub Actions automatically builds a secret-free `tempo-glow.bin` and publishes it to GitHub Releases. The ESP32 checks for new releases periodically (or when you click **Check for Updates** in Home Assistant) and lets you install with one click from Home Assistant's **Firmware** entity — or via:
-```bash
-curl -X POST -H "X-OTA-Token: your-secret-token" http://tempo-glow.local/ota/github
-```
+*(If you did not configure an `OTA_TOKEN`, omit `OTA_TOKEN=...`. You can also pass an IP address via `OTA_HOST=192.168.1.x`.)*
 
-#### Updating Credentials Over Wi-Fi (No USB)
+#### Method B — GitHub Releases OTA (One-Click in Home Assistant)
+Ideal for clean, reproducible releases:
+1. Tag and push a release on GitHub:
+   ```bash
+   git tag v1.0.1
+   git push origin v1.0.1
+   ```
+2. GitHub Actions (`.github/workflows/release.yml`) automatically builds a secret-free `tempo-glow.bin` with version `1.0.1` and attaches it to the GitHub Release.
+3. Wait for Tempo Glow's periodic check (default every 12 h) or press **Check for Updates** on the **Tempo Glow** device page in Home Assistant.
+4. Home Assistant's native **Firmware** update entity will display `1.0.0 → 1.0.1` — click **Install** (or trigger over HTTP):
+   ```bash
+   curl -X POST -H "X-OTA-Token: your-secret-token" http://tempo-glow.local/ota/github
+   ```
+5. The ESP32 downloads `tempo-glow.bin` over verified HTTPS, displays the cyan LED progress bar, and reboots into the new version.
+
+#### Rotating Wi-Fi / MQTT / OTA Credentials Over Wi-Fi (No USB)
+Send a JSON payload with only the fields you want to change (omitted fields stay unchanged; set `"reboot": false` to skip automatic reboot):
 ```bash
-curl -X POST -H "X-OTA-Token: your-secret-token" -H "Content-Type: application/json" \
-  -d '{"mqtt_uri":"mqtt://192.168.1.50:1883","mqtt_username":"ha","mqtt_password":"secret"}' \
+curl -X POST \
+  -H "X-OTA-Token: your-secret-token" \
+  -H "Content-Type: application/json" \
+  -d '{"mqtt_uri":"mqtt://192.168.1.50:1883","mqtt_username":"ha","mqtt_password":"new-password"}' \
   http://tempo-glow.local/config
 ```
+Supported keys: `wifi_ssid`, `wifi_password`, `mqtt_uri`, `mqtt_username`, `mqtt_password`, `ota_token`, `reboot`.
 
 ---
 

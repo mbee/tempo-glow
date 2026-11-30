@@ -1,6 +1,8 @@
 #include "app_config.h"
 #include "display.h"
+#include "esp_event.h"
 #include "esp_log.h"
+#include "esp_netif.h"
 #include "esp_system.h"
 #include "ha_mqtt.h"
 #include "ota_manager.h"
@@ -28,6 +30,7 @@ static void on_wifi_status(bool connected, void *ctx) {
     display_set_wifi_connected(connected);
     tempo_client_set_wifi_connected(connected);
     ota_manager_set_wifi_connected(connected);
+    ha_mqtt_set_wifi_connected(connected);
     if (connected) {
         /* Wi-Fi is up and core peripherals initialized — confirm OTA image valid */
         ota_manager_confirm_valid();
@@ -104,8 +107,14 @@ static void on_ha_reboot(void *ctx) {
 void app_main(void) {
     ESP_LOGI(TAG, "Starting tempo-glow — EDF Tempo 8x8 WS2812B display");
 
-    /* 1. Initialize NVS and load runtime settings (seeded from Kconfig on first boot) */
+    /* 1. Initialize NVS and core TCP/IP + event loop before any network module */
     ESP_ERROR_CHECK(app_config_init());
+    ESP_ERROR_CHECK(esp_netif_init());
+    esp_err_t loop_err = esp_event_loop_create_default();
+    if (loop_err != ESP_OK && loop_err != ESP_ERR_INVALID_STATE) {
+        ESP_ERROR_CHECK(loop_err);
+    }
+
     app_settings_t cfg;
     app_config_get(&cfg);
 

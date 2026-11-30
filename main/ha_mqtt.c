@@ -16,6 +16,7 @@ static const char *TAG = "ha_mqtt";
 
 static struct {
     bool enabled;
+    bool client_started;
     atomic_bool connected;
     esp_mqtt_client_handle_t client;
 
@@ -549,11 +550,28 @@ esp_err_t ha_mqtt_start(const ha_mqtt_config_t *config) {
     }
 
     esp_mqtt_client_register_event(s_ha.client, ESP_EVENT_ANY_ID, mqtt_event_handler, NULL);
-    esp_err_t err = esp_mqtt_client_start(s_ha.client);
-    if (err == ESP_OK) {
-        ESP_LOGI(TAG, "MQTT client started (id=%s, prefix=%s)", s_ha.dev_id, s_ha.prefix);
+    ESP_LOGI(TAG, "MQTT client initialized (id=%s, prefix=%s, waiting for Wi-Fi)",
+             s_ha.dev_id, s_ha.prefix);
+    return ESP_OK;
+}
+
+void ha_mqtt_set_wifi_connected(bool connected) {
+    if (!s_ha.enabled || !s_ha.client) {
+        return;
     }
-    return err;
+    if (connected) {
+        if (!s_ha.client_started) {
+            esp_err_t err = esp_mqtt_client_start(s_ha.client);
+            if (err == ESP_OK) {
+                s_ha.client_started = true;
+                ESP_LOGI(TAG, "MQTT client started");
+            } else {
+                ESP_LOGE(TAG, "esp_mqtt_client_start failed: %s", esp_err_to_name(err));
+            }
+        } else if (!atomic_load(&s_ha.connected)) {
+            esp_mqtt_client_reconnect(s_ha.client);
+        }
+    }
 }
 
 void ha_mqtt_publish_tempo(const tempo_state_t *state) {

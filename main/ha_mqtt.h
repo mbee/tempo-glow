@@ -36,10 +36,17 @@ typedef struct {
 } ha_mqtt_config_t;
 
 /**
- * Start the Home Assistant MQTT client with automatic HA MQTT Discovery.
+ * Initialize the Home Assistant MQTT client with automatic HA MQTT Discovery.
  * If broker_uri is empty, returns ESP_OK and stays dormant (standalone mode).
+ * Call ha_mqtt_set_wifi_connected(true) once Wi-Fi has an IP to connect.
  */
 esp_err_t ha_mqtt_start(const ha_mqtt_config_t *config);
+
+/**
+ * Notify MQTT client when Wi-Fi connects/disconnects.
+ * Starts the MQTT client on first Wi-Fi connection so lwIP/netif is ready.
+ */
+void ha_mqtt_set_wifi_connected(bool connected);
 
 /**
  * Publish updated device states to Home Assistant.
