@@ -1,6 +1,9 @@
+#include "app_config.h"
 #include "display.h"
 #include "esp_log.h"
-#include "nvs_flash.h"
+#include "esp_system.h"
+#include "ha_mqtt.h"
+#include "ota_manager.h"
 #include "pir_sensor.h"
 #include "sdkconfig.h"
 #include "tempo_client.h"
@@ -24,35 +27,89 @@ static void on_wifi_status(bool connected, void *ctx) {
     (void)ctx;
     display_set_wifi_connected(connected);
     tempo_client_set_wifi_connected(connected);
+    ota_manager_set_wifi_connected(connected);
+    if (connected) {
+        /* Wi-Fi is up and core peripherals initialized — confirm OTA image valid */
+        ota_manager_confirm_valid();
+    }
 }
 
 static void on_tempo_update(const tempo_state_t *state, bool fetch_ok, void *ctx) {
     (void)ctx;
     display_set_tempo(state, fetch_ok);
+    if (fetch_ok) {
+        ha_mqtt_publish_tempo(state);
+    }
 }
 
 #if CONFIG_DOMO_PIR_ENABLED
 static void on_pir_presence(bool present, void *ctx) {
     (void)ctx;
     display_set_presence(present);
+    ha_mqtt_publish_motion(present);
 }
 #endif
 
-static void init_nvs(void) {
-    esp_err_t ret = nvs_flash_init();
-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        ret = nvs_flash_init();
-    }
-    ESP_ERROR_CHECK(ret);
+static void on_ota_status(const ota_status_t *status, void *ctx) {
+    (void)ctx;
+    ha_mqtt_publish_ota_status(status);
+}
+
+static void on_ota_progress(int pct, void *ctx) {
+    (void)ctx;
+    display_set_ota_progress(pct);
+}
+
+static void on_ha_light_cmd(const display_light_state_t *light, void *ctx) {
+    (void)ctx;
+    display_set_light(light);
+}
+
+static void on_ha_notify_cmd(const char *text, rgb8_t color, display_icon_t icon,
+                             uint8_t repeat, uint16_t speed_ms, void *ctx) {
+    (void)ctx;
+    display_show_notification(text, color, icon, repeat, speed_ms);
+}
+
+static void on_ha_brightness_cfg(uint8_t active_pct, uint8_t dim_pct, void *ctx) {
+    (void)ctx;
+    app_config_set_brightness(active_pct, dim_pct);
+    display_set_brightness_limits(active_pct, dim_pct);
+}
+
+static void on_ha_pir_hold_cfg(uint16_t hold_seconds, void *ctx) {
+    (void)ctx;
+    app_config_set_pir_hold(hold_seconds);
+#if CONFIG_DOMO_PIR_ENABLED
+    pir_sensor_set_hold_seconds(hold_seconds);
+#endif
+}
+
+static void on_ha_ota_check(void *ctx) {
+    (void)ctx;
+    ota_manager_check_github();
+}
+
+static void on_ha_ota_install(void *ctx) {
+    (void)ctx;
+    ota_manager_install_github();
+}
+
+static void on_ha_reboot(void *ctx) {
+    (void)ctx;
+    ESP_LOGI(TAG, "Reboot requested via Home Assistant");
+    esp_restart();
 }
 
 void app_main(void) {
     ESP_LOGI(TAG, "Starting tempo-glow — EDF Tempo 8x8 WS2812B display");
 
-    init_nvs();
+    /* 1. Initialize NVS and load runtime settings (seeded from Kconfig on first boot) */
+    ESP_ERROR_CHECK(app_config_init());
+    app_settings_t cfg;
+    app_config_get(&cfg);
 
-    /* 1. Start LED matrix immediately so boot/connecting feedback is visible */
+    /* 2. Start LED matrix immediately for boot/connecting feedback */
     display_config_t disp_cfg = {
         .gpio_num = (gpio_num_t)CONFIG_DOMO_LED_GPIO,
         .rotation = configured_rotation(),
@@ -61,14 +118,25 @@ void app_main(void) {
 #else
         .serpentine = false,
 #endif
-        .brightness_active_pct = (uint8_t)CONFIG_DOMO_LED_BRIGHTNESS_ACTIVE,
-        .brightness_dim_pct = (uint8_t)CONFIG_DOMO_LED_BRIGHTNESS_DIM,
+        .brightness_active_pct = cfg.brightness_active,
+        .brightness_dim_pct = cfg.brightness_dim,
         .fade_in_ms = (uint32_t)CONFIG_DOMO_LED_FADE_IN_MS,
         .fade_out_ms = (uint32_t)CONFIG_DOMO_LED_FADE_OUT_MS,
     };
     ESP_ERROR_CHECK(display_start(&disp_cfg));
 
-    /* 2. Start Tempo polling task (waits for Wi-Fi connection event) */
+    /* 3. Start OTA manager (local HTTP push + mDNS + GitHub Releases pull) */
+    ota_manager_config_t ota_cfg = {
+        .mdns_hostname = CONFIG_DOMO_MDNS_HOSTNAME,
+        .github_repo = CONFIG_DOMO_OTA_GITHUB_REPO,
+        .check_interval_hours = (uint32_t)CONFIG_DOMO_OTA_CHECK_INTERVAL_HOURS,
+        .on_status = on_ota_status,
+        .on_progress = on_ota_progress,
+        .cb_ctx = NULL,
+    };
+    ESP_ERROR_CHECK(ota_manager_start(&ota_cfg));
+
+    /* 4. Start Tempo polling task (waits for Wi-Fi) */
     tempo_client_config_t tempo_cfg = {
         .base_url = CONFIG_DOMO_TEMPO_BASE_URL,
         .ntp_server = CONFIG_DOMO_NTP_SERVER,
@@ -77,20 +145,47 @@ void app_main(void) {
     };
     ESP_ERROR_CHECK(tempo_client_start(&tempo_cfg));
 
-    /* 3. Start Wi-Fi STA with automatic reconnect */
-    wifi_manager_config_t wifi_cfg = {
-        .ssid = CONFIG_DOMO_WIFI_SSID,
-        .password = CONFIG_DOMO_WIFI_PASSWORD,
-        .on_status_change = on_wifi_status,
+    /* 5. Start Home Assistant MQTT Auto-Discovery client (dormant if MQTT URI empty) */
+    ha_mqtt_config_t mqtt_cfg = {
+        .broker_uri = cfg.mqtt_uri,
+        .username = cfg.mqtt_username,
+        .password = cfg.mqtt_password,
+        .topic_prefix = CONFIG_DOMO_MQTT_TOPIC_PREFIX,
+        .github_repo = CONFIG_DOMO_OTA_GITHUB_REPO,
+        .initial_brightness_active = cfg.brightness_active,
+        .initial_brightness_dim = cfg.brightness_dim,
+        .initial_pir_hold_sec = cfg.pir_hold_seconds,
+        .cb = {
+            .on_light_cmd = on_ha_light_cmd,
+            .on_notify_cmd = on_ha_notify_cmd,
+            .on_brightness_cfg = on_ha_brightness_cfg,
+            .on_pir_hold_cfg = on_ha_pir_hold_cfg,
+            .on_ota_check = on_ha_ota_check,
+            .on_ota_install = on_ha_ota_install,
+            .on_reboot = on_ha_reboot,
+        },
         .cb_ctx = NULL,
     };
-    ESP_ERROR_CHECK(wifi_manager_start(&wifi_cfg));
+    ESP_ERROR_CHECK(ha_mqtt_start(&mqtt_cfg));
 
-    /* 4. Start HC-SR501 PIR sensor for smooth dim/undim on presence */
+    /* 6. Start Wi-Fi STA with automatic exponential-backoff reconnect */
+    if (cfg.wifi_ssid[0] != '\0') {
+        wifi_manager_config_t wifi_cfg = {
+            .ssid = cfg.wifi_ssid,
+            .password = cfg.wifi_password,
+            .on_status_change = on_wifi_status,
+            .cb_ctx = NULL,
+        };
+        ESP_ERROR_CHECK(wifi_manager_start(&wifi_cfg));
+    } else {
+        ESP_LOGW(TAG, "No Wi-Fi SSID configured in NVS or menuconfig!");
+    }
+
+    /* 7. Start HC-SR501 PIR sensor for smooth dim/undim on presence */
 #if CONFIG_DOMO_PIR_ENABLED
     pir_sensor_config_t pir_cfg = {
         .gpio_num = (gpio_num_t)CONFIG_DOMO_PIR_GPIO,
-        .hold_seconds = (uint32_t)CONFIG_DOMO_PIR_HOLD_SECONDS,
+        .hold_seconds = cfg.pir_hold_seconds,
         .warmup_seconds = (uint32_t)CONFIG_DOMO_PIR_WARMUP_SECONDS,
         .on_presence_change = on_pir_presence,
         .cb_ctx = NULL,

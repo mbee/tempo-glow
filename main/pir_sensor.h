@@ -30,6 +30,11 @@ esp_err_t pir_sensor_start(const pir_sensor_config_t *config);
  */
 bool pir_sensor_is_present(void);
 
+/**
+ * Update the idle hold timeout at runtime (in seconds).
+ */
+void pir_sensor_set_hold_seconds(uint32_t hold_seconds);
+
 #ifdef __cplusplus
 }
 #endif

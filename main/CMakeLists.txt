@@ -1,12 +1,17 @@
 idf_component_register(
     SRCS
         "app_main.c"
+        "app_config.c"
         "wifi_manager.c"
         "tempo_logic.c"
         "tempo_client.c"
         "pir_sensor.c"
+        "font5x7.c"
         "display_logic.c"
         "display.c"
+        "ota_logic.c"
+        "ota_manager.c"
+        "ha_mqtt.c"
     INCLUDE_DIRS
         "."
     REQUIRES
@@ -15,8 +20,14 @@ idf_component_register(
         esp_event
         esp_netif
         esp_http_client
+        esp_http_server
+        esp_https_ota
+        app_update
         esp-tls
+        json
+        mqtt
         driver
         esp_timer
         led_strip
+        mdns
 )

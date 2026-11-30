@@ -1,4 +1,6 @@
 #include "display_logic.h"
+#include "font5x7.h"
+#include "ota_logic.h"
 #include "tempo_logic.h"
 
 #include <assert.h>
@@ -79,22 +81,18 @@ static void test_tempo_schedule(void) {
 }
 
 static void test_display_mapping(void) {
-    /* Bounds checks */
     assert(display_map_xy(-1, 0, MATRIX_ROT_0, false) == -1);
     assert(display_map_xy(8, 0, MATRIX_ROT_0, false) == -1);
     assert(display_map_xy(0, 8, MATRIX_ROT_0, false) == -1);
 
-    /* Normal linear */
     assert(display_map_xy(0, 0, MATRIX_ROT_0, false) == 0);
     assert(display_map_xy(7, 7, MATRIX_ROT_0, false) == 63);
     assert(display_map_xy(1, 2, MATRIX_ROT_0, false) == 17);
 
-    /* 180° matches v1 orientation=1: idx = 63 - (x + y*8) */
     assert(display_map_xy(0, 0, MATRIX_ROT_180, false) == 63);
     assert(display_map_xy(7, 7, MATRIX_ROT_180, false) == 0);
     assert(display_map_xy(1, 2, MATRIX_ROT_180, false) == 63 - 17);
 
-    /* Serpentine row 1 reverses x */
     assert(display_map_xy(0, 1, MATRIX_ROT_0, true) == 15);
     assert(display_map_xy(7, 1, MATRIX_ROT_0, true) == 8);
 }
@@ -109,17 +107,57 @@ static void test_display_brightness(void) {
     rgb8_t full = display_scale_rgb(white, 100.0f);
     assert(full.r == 255 && full.g == 255 && full.b == 255);
 
-    /* Dim 6% stays visible (>= 1) and much dimmer than active 45% */
     rgb8_t dim_b = display_scale_rgb(blue, 6.0f);
     rgb8_t act_b = display_scale_rgb(blue, 45.0f);
     assert(dim_b.r == 0 && dim_b.g >= 1 && dim_b.b >= 1);
     assert(act_b.b > dim_b.b && act_b.b < 255);
 
-    /* Easing monotonicity */
     assert(display_ease_in_out(0.0f) == 0.0f);
     assert(display_ease_in_out(0.5f) == 0.5f);
     assert(display_ease_in_out(1.0f) == 1.0f);
     assert(display_ease_in_out(0.25f) < display_ease_in_out(0.5f));
+}
+
+static void test_ota_logic(void) {
+    assert(ota_compare_semver("1.0.0", "1.0.0") == 0);
+    assert(ota_compare_semver("v1.0.0", "1.0.0") == 0);
+    assert(ota_compare_semver("1.0.0", "1.0.1") < 0);
+    assert(ota_compare_semver("1.2.0", "v1.10.0") < 0);
+    assert(ota_compare_semver("2.0.0", "1.9.9") > 0);
+
+    const char *gh =
+        "{\"tag_name\":\"v1.2.3\",\"assets\":["
+        "{\"name\":\"other.txt\",\"browser_download_url\":\"https://example.com/other.txt\"},"
+        "{\"name\":\"tempo-glow.bin\",\"browser_download_url\":\"https://github.com/mbee/tempo-glow/releases/download/v1.2.3/tempo-glow.bin\"}"
+        "]}";
+    char ver[24] = {0};
+    char url[256] = {0};
+    assert(ota_parse_github_release(gh, ver, sizeof(ver), url, sizeof(url)));
+    assert(strcmp(ver, "1.2.3") == 0);
+    assert(strcmp(url, "https://github.com/mbee/tempo-glow/releases/download/v1.2.3/tempo-glow.bin") == 0);
+
+    assert(!ota_parse_github_release("{\"tag_name\":\"v1.0.0\",\"assets\":[]}", ver, sizeof(ver), url, sizeof(url)));
+}
+
+static void test_font5x7(void) {
+    char out[64] = {0};
+    font5x7_normalize_utf8("Été à 21°C ça va!", out, sizeof(out));
+    assert(out[0] == 'E' && out[1] == 'T' && out[2] == 'E');
+    assert(strstr(out, "CA VA!") != NULL);
+    assert(strchr(out, FONT5X7_DEGREE_CHAR) != NULL);
+
+    /* Non-blank glyphs for letters & degree */
+    const uint8_t *gA = font5x7_glyph('A');
+    assert(gA[0] != 0);
+    const uint8_t *gDeg = font5x7_glyph(FONT5X7_DEGREE_CHAR);
+    assert(gDeg[1] != 0);
+
+    /* Icons */
+    assert(font5x7_parse_icon("BELL") == DISPLAY_ICON_BELL);
+    assert(font5x7_parse_icon("washer") == DISPLAY_ICON_WASHER);
+    assert(font5x7_parse_icon("unknown") == DISPLAY_ICON_NONE);
+    assert(font5x7_icon_bitmap(DISPLAY_ICON_HEART) != NULL);
+    assert(font5x7_icon_bitmap(DISPLAY_ICON_NONE) == NULL);
 }
 
 int main(void) {
@@ -127,6 +165,8 @@ int main(void) {
     test_tempo_schedule();
     test_display_mapping();
     test_display_brightness();
+    test_ota_logic();
+    test_font5x7();
     printf("All tempo-glow host unit tests passed!\n");
     return 0;
 }

@@ -14,7 +14,7 @@ static const char *TAG = "pir";
 
 static struct {
     gpio_num_t gpio_num;
-    uint32_t hold_ms;
+    atomic_uint_fast32_t hold_ms;
     uint32_t warmup_ms;
     pir_presence_cb_t cb;
     void *cb_ctx;
@@ -54,23 +54,25 @@ static void pir_task(void *arg) {
     }
 
     int last_level = gpio_get_level(s_pir.gpio_num);
+    uint32_t cur_hold_ms = (uint32_t)atomic_load(&s_pir.hold_ms);
     ESP_LOGI(TAG, "PIR ready on GPIO %d (level=%d, dimming after %lus idle)",
-             (int)s_pir.gpio_num, last_level, (unsigned long)(s_pir.hold_ms / 1000U));
+             (int)s_pir.gpio_num, last_level, (unsigned long)(cur_hold_ms / 1000U));
 
     /* Display starts bright at boot; arm the initial hold countdown so it dims
      * even if no motion occurs after power-on. */
-    int64_t hold_deadline_us = esp_timer_get_time() + (int64_t)s_pir.hold_ms * 1000LL;
+    int64_t hold_deadline_us = esp_timer_get_time() + (int64_t)cur_hold_ms * 1000LL;
 
     while (true) {
         int level = gpio_get_level(s_pir.gpio_num);
         int64_t now_us = esp_timer_get_time();
+        cur_hold_ms = (uint32_t)atomic_load(&s_pir.hold_ms);
 
         if (level != last_level) {
             if (level == 1) {
                 ESP_LOGI(TAG, "PIR GPIO %d -> HIGH (motion detected)", (int)s_pir.gpio_num);
             } else {
                 ESP_LOGI(TAG, "PIR GPIO %d -> LOW (dimming in %lus)",
-                         (int)s_pir.gpio_num, (unsigned long)(s_pir.hold_ms / 1000U));
+                         (int)s_pir.gpio_num, (unsigned long)(cur_hold_ms / 1000U));
             }
             last_level = level;
         }
@@ -78,7 +80,7 @@ static void pir_task(void *arg) {
         if (level == 1) {
             /* Motion active right now: stay bright and push hold deadline forward */
             set_present(true);
-            hold_deadline_us = now_us + (int64_t)s_pir.hold_ms * 1000LL;
+            hold_deadline_us = now_us + (int64_t)cur_hold_ms * 1000LL;
             /* Wait for next edge (falling edge when HC-SR501 output drops LOW) */
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
         } else {
@@ -110,7 +112,7 @@ esp_err_t pir_sensor_start(const pir_sensor_config_t *config) {
     }
 
     s_pir.gpio_num = config->gpio_num;
-    s_pir.hold_ms = config->hold_seconds * 1000U;
+    atomic_store(&s_pir.hold_ms, config->hold_seconds * 1000U);
     s_pir.warmup_ms = config->warmup_seconds * 1000U;
     s_pir.cb = config->on_presence_change;
     s_pir.cb_ctx = config->cb_ctx;
@@ -158,4 +160,11 @@ esp_err_t pir_sensor_start(const pir_sensor_config_t *config) {
 
 bool pir_sensor_is_present(void) {
     return atomic_load(&s_pir.present);
+}
+
+void pir_sensor_set_hold_seconds(uint32_t hold_seconds) {
+    if (hold_seconds < 5) hold_seconds = 5;
+    if (hold_seconds > 600) hold_seconds = 600;
+    atomic_store(&s_pir.hold_ms, hold_seconds * 1000U);
+    ESP_LOGI(TAG, "PIR hold timeout updated to %lus", (unsigned long)hold_seconds);
 }

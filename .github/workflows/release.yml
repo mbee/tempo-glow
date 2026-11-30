@@ -1,0 +1,39 @@
+name: Release Firmware
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish ESP32-C6 OTA Binary
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v5.5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set firmware version from git tag
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "$VERSION" > version.txt
+          echo "Building release version: $VERSION"
+
+      - name: Build credential-free OTA binary for esp32c6
+        shell: bash
+        run: |
+          source /opt/esp/idf/export.sh
+          idf.py set-target esp32c6
+          idf.py build
+          ls -lh build/tempo-glow.bin
+
+      - name: Upload tempo-glow.bin to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/tempo-glow.bin
+          generate_release_notes: true
