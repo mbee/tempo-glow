@@ -21,6 +21,7 @@ typedef struct {
     uint8_t brightness_active;
     uint8_t brightness_dim;
     uint16_t pir_hold_seconds;
+    bool night_mode;
 } app_settings_t;
 
 /**
@@ -41,6 +42,7 @@ void app_config_get(app_settings_t *out);
  */
 esp_err_t app_config_set_brightness(uint8_t active_pct, uint8_t dim_pct);
 esp_err_t app_config_set_pir_hold(uint16_t hold_seconds);
+esp_err_t app_config_set_night_mode(bool enabled);
 
 /**
  * Persist updated network / security credentials to NVS.

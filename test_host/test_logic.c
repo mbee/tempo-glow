@@ -37,6 +37,19 @@ static void test_tempo_parse(void) {
     /* Malformed / empty input */
     assert(tempo_parse_day_json("", NULL, 0) == TEMPO_COLOR_UNKNOWN);
     assert(tempo_parse_day_json(NULL, NULL, 0) == TEMPO_COLOR_UNKNOWN);
+
+    /* Season stats parsing */
+    const char *j_stats =
+        "{\"periode\":\"2026-2027\",\"joursBleusRestants\":217,\"joursBlancsRestants\":36,\"joursRougesRestants\":20}";
+    int16_t b = 0, w = 0, r = 0;
+    assert(tempo_parse_stats_json(j_stats, &b, &w, &r));
+    assert(b == 217 && w == 36 && r == 20);
+
+    /* HP/HC & Night mode helpers */
+    assert(tempo_is_hp_hour(6) && tempo_is_hp_hour(21));
+    assert(!tempo_is_hp_hour(22) && !tempo_is_hp_hour(5));
+    assert(tempo_is_night_time(23, 0) && tempo_is_night_time(2, 15) && tempo_is_night_time(6, 29));
+    assert(!tempo_is_night_time(6, 30) && !tempo_is_night_time(22, 59));
 }
 
 static void test_tempo_schedule(void) {
@@ -155,8 +168,12 @@ static void test_font5x7(void) {
     /* Icons */
     assert(font5x7_parse_icon("BELL") == DISPLAY_ICON_BELL);
     assert(font5x7_parse_icon("washer") == DISPLAY_ICON_WASHER);
+    assert(font5x7_parse_icon("umbrella") == DISPLAY_ICON_RAIN);
+    assert(font5x7_parse_icon("trash") == DISPLAY_ICON_TRASH);
+    assert(font5x7_parse_icon("solar") == DISPLAY_ICON_SUN);
     assert(font5x7_parse_icon("unknown") == DISPLAY_ICON_NONE);
     assert(font5x7_icon_bitmap(DISPLAY_ICON_HEART) != NULL);
+    assert(font5x7_icon_bitmap(DISPLAY_ICON_RAIN) != NULL);
     assert(font5x7_icon_bitmap(DISPLAY_ICON_NONE) == NULL);
 }
 

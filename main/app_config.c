@@ -105,19 +105,21 @@ esp_err_t app_config_init(void) {
     s_cfg.brightness_active = (b_act >= 5 && b_act <= 100) ? (uint8_t)b_act : 45;
     s_cfg.brightness_dim = (b_dim <= 100) ? (uint8_t)b_dim : 6;
     s_cfg.pir_hold_seconds = (hold >= 5 && hold <= 600) ? hold : 20;
+    s_cfg.night_mode = (load_or_default_u16(h, "night_mode", 1) != 0);
 
     nvs_commit(h);
     nvs_close(h);
 
     ESP_LOGI(TAG,
              "Config loaded from NVS: wifi='%s' (%s), mqtt='%s' (auth=%s), ota_token=%s, "
-             "bright=%u%%/%u%%, hold=%us",
+             "bright=%u%%/%u%%, hold=%us, night=%s",
              s_cfg.wifi_ssid[0] ? s_cfg.wifi_ssid : "<unset>",
              s_cfg.wifi_password[0] ? "pass set" : "open",
              s_cfg.mqtt_uri[0] ? s_cfg.mqtt_uri : "<disabled>",
              s_cfg.mqtt_username[0] ? "yes" : "no",
              s_cfg.ota_token[0] ? "<set>" : "<unset>",
-             s_cfg.brightness_active, s_cfg.brightness_dim, s_cfg.pir_hold_seconds);
+             s_cfg.brightness_active, s_cfg.brightness_dim, s_cfg.pir_hold_seconds,
+             s_cfg.night_mode ? "on" : "off");
     return ESP_OK;
 }
 
@@ -175,6 +177,26 @@ esp_err_t app_config_set_pir_hold(uint16_t hold_seconds) {
     if (err == ESP_OK && s_lock) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
         s_cfg.pir_hold_seconds = hold_seconds;
+        xSemaphoreGive(s_lock);
+    }
+    return err;
+}
+
+esp_err_t app_config_set_night_mode(bool enabled) {
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_u16(h, "night_mode", enabled ? 1 : 0);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+
+    if (err == ESP_OK && s_lock) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_cfg.night_mode = enabled;
         xSemaphoreGive(s_lock);
     }
     return err;

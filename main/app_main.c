@@ -25,6 +25,14 @@ static matrix_rotation_t configured_rotation(void) {
 #endif
 }
 
+static void sync_ha_display_state(void *ctx) {
+    (void)ctx;
+    display_light_state_t light;
+    display_get_light(&light);
+    ha_mqtt_publish_light(&light);
+    ha_mqtt_publish_reminder(display_has_reminder());
+}
+
 static void on_wifi_status(bool connected, void *ctx) {
     (void)ctx;
     display_set_wifi_connected(connected);
@@ -32,7 +40,6 @@ static void on_wifi_status(bool connected, void *ctx) {
     ota_manager_set_wifi_connected(connected);
     ha_mqtt_set_wifi_connected(connected);
     if (connected) {
-        /* Wi-Fi is up and core peripherals initialized — confirm OTA image valid */
         ota_manager_confirm_valid();
     }
 }
@@ -53,6 +60,11 @@ static void on_pir_presence(bool present, void *ctx) {
 }
 #endif
 
+static void on_timer_state(const char *state, void *ctx) {
+    (void)ctx;
+    ha_mqtt_publish_timer_state(state);
+}
+
 static void on_ota_status(const ota_status_t *status, void *ctx) {
     (void)ctx;
     ha_mqtt_publish_ota_status(status);
@@ -69,9 +81,39 @@ static void on_ha_light_cmd(const display_light_state_t *light, void *ctx) {
 }
 
 static void on_ha_notify_cmd(const char *text, rgb8_t color, display_icon_t icon,
-                             uint8_t repeat, uint16_t speed_ms, void *ctx) {
+                             uint8_t repeat, uint16_t speed_ms, bool sticky, void *ctx) {
     (void)ctx;
-    display_show_notification(text, color, icon, repeat, speed_ms);
+    display_show_notification(text, color, icon, repeat, speed_ms, sticky);
+}
+
+static void on_ha_clear_reminder(void *ctx) {
+    (void)ctx;
+    display_clear_reminder();
+}
+
+static void on_ha_timer_cmd(uint32_t seconds, rgb8_t color, void *ctx) {
+    (void)ctx;
+    display_start_timer(seconds, color);
+}
+
+static void on_ha_gauge_cmd(int value_pct, bool solar_export, bool switch_to_gauge, void *ctx) {
+    (void)ctx;
+    display_push_gauge(value_pct, solar_export, switch_to_gauge);
+    if (switch_to_gauge) {
+        sync_ha_display_state(NULL);
+    }
+}
+
+static void on_ha_canvas_full(const rgb8_t pixels[MATRIX_LEDS], void *ctx) {
+    (void)ctx;
+    display_set_canvas(pixels, true);
+    sync_ha_display_state(NULL);
+}
+
+static void on_ha_canvas_pixel(int x, int y, rgb8_t color, void *ctx) {
+    (void)ctx;
+    display_set_canvas_pixel(x, y, color, true);
+    sync_ha_display_state(NULL);
 }
 
 static void on_ha_brightness_cfg(uint8_t active_pct, uint8_t dim_pct, void *ctx) {
@@ -86,6 +128,12 @@ static void on_ha_pir_hold_cfg(uint16_t hold_seconds, void *ctx) {
 #if CONFIG_DOMO_PIR_ENABLED
     pir_sensor_set_hold_seconds(hold_seconds);
 #endif
+}
+
+static void on_ha_night_mode_cfg(bool enabled, void *ctx) {
+    (void)ctx;
+    app_config_set_night_mode(enabled);
+    display_set_night_mode(enabled);
 }
 
 static void on_ha_ota_check(void *ctx) {
@@ -131,21 +179,25 @@ void app_main(void) {
         .brightness_dim_pct = cfg.brightness_dim,
         .fade_in_ms = (uint32_t)CONFIG_DOMO_LED_FADE_IN_MS,
         .fade_out_ms = (uint32_t)CONFIG_DOMO_LED_FADE_OUT_MS,
+        .night_mode = cfg.night_mode,
+        .on_timer_state = on_timer_state,
+        .cb_ctx = NULL,
     };
     ESP_ERROR_CHECK(display_start(&disp_cfg));
 
-    /* 3. Start OTA manager (local HTTP push + mDNS + GitHub Releases pull) */
+    /* 3. Start OTA manager + Web Pixel Painter + /api/capabilities */
     ota_manager_config_t ota_cfg = {
         .mdns_hostname = CONFIG_DOMO_MDNS_HOSTNAME,
         .github_repo = CONFIG_DOMO_OTA_GITHUB_REPO,
         .check_interval_hours = (uint32_t)CONFIG_DOMO_OTA_CHECK_INTERVAL_HOURS,
         .on_status = on_ota_status,
         .on_progress = on_ota_progress,
+        .on_display_changed = sync_ha_display_state,
         .cb_ctx = NULL,
     };
     ESP_ERROR_CHECK(ota_manager_start(&ota_cfg));
 
-    /* 4. Start Tempo polling task (waits for Wi-Fi) */
+    /* 4. Start Tempo polling task (today, tomorrow, season stats, HP/HC) */
     tempo_client_config_t tempo_cfg = {
         .base_url = CONFIG_DOMO_TEMPO_BASE_URL,
         .ntp_server = CONFIG_DOMO_NTP_SERVER,
@@ -154,7 +206,7 @@ void app_main(void) {
     };
     ESP_ERROR_CHECK(tempo_client_start(&tempo_cfg));
 
-    /* 5. Start Home Assistant MQTT Auto-Discovery client (dormant if MQTT URI empty) */
+    /* 5. Initialize Home Assistant MQTT Auto-Discovery (starts on Wi-Fi connect) */
     ha_mqtt_config_t mqtt_cfg = {
         .broker_uri = cfg.mqtt_uri,
         .username = cfg.mqtt_username,
@@ -164,11 +216,18 @@ void app_main(void) {
         .initial_brightness_active = cfg.brightness_active,
         .initial_brightness_dim = cfg.brightness_dim,
         .initial_pir_hold_sec = cfg.pir_hold_seconds,
+        .initial_night_mode = cfg.night_mode,
         .cb = {
             .on_light_cmd = on_ha_light_cmd,
             .on_notify_cmd = on_ha_notify_cmd,
+            .on_clear_reminder = on_ha_clear_reminder,
+            .on_timer_cmd = on_ha_timer_cmd,
+            .on_gauge_cmd = on_ha_gauge_cmd,
+            .on_canvas_full = on_ha_canvas_full,
+            .on_canvas_pixel = on_ha_canvas_pixel,
             .on_brightness_cfg = on_ha_brightness_cfg,
             .on_pir_hold_cfg = on_ha_pir_hold_cfg,
+            .on_night_mode_cfg = on_ha_night_mode_cfg,
             .on_ota_check = on_ha_ota_check,
             .on_ota_install = on_ha_ota_install,
             .on_reboot = on_ha_reboot,
@@ -190,7 +249,7 @@ void app_main(void) {
         ESP_LOGW(TAG, "No Wi-Fi SSID configured in NVS or menuconfig!");
     }
 
-    /* 7. Start HC-SR501 PIR sensor for smooth dim/undim on presence */
+    /* 7. Start HC-SR501 PIR sensor for smooth dim/undim + sticky reminder replay */
 #if CONFIG_DOMO_PIR_ENABLED
     pir_sensor_config_t pir_cfg = {
         .gpio_num = (gpio_num_t)CONFIG_DOMO_PIR_GPIO,

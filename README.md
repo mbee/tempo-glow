@@ -24,10 +24,11 @@ It connects to Wi-Fi, fetches **today's** and **tomorrow's** French EDF Tempo co
   - `IRAM_ATTR` edge interrupt + non-blocking hold timer (default: **20 s** after motion ends).
   - Gamma-corrected 50 FPS smoothstep fade-in (~500 ms) and fade-out (~1.8 s) between idle dim brightness (default **6%**, or `0%` for off) and active brightness (default **45%**).
   - Sleeps at 0% CPU and zero RMT traffic once steady state is reached.
-- **Home Assistant Native Integration (MQTT Auto-Discovery)** — zero custom HA plugin needed:
-  - Exposes **PIR Motion** (`binary_sensor`), **Tempo Today / Tomorrow** (`sensor`), **Matrix Light** (RGB + brightness + `Tempo` / `Solid` / colorful animated smiley effects: `Smile`, `Wink`, `Love`, `Cool`, `Party`), **Active/Dim Brightness & PIR Hold** (`number`), **Send Message** (`text`), **Firmware Update** (`update`), and **Check Updates / Reboot** (`button`).
-  - Supports scrolling short text alerts (crisp 5×7 font with French accent normalization + `°` symbol) and built-in 8×8 icons (`bell`, `mail`, `warn`, `check`, `heart`, `washer`).
-  - Still works **100% standalone** if MQTT is unconfigured or Home Assistant is offline.
+- **Home Assistant Native Integration (MQTT Auto-Discovery) + AI-Ready Capabilities**:
+  - Auto-exposes **PIR Motion** (`binary_sensor`), **Reminder Pending** (`binary_sensor`), **Tempo Today / Tomorrow / Period (HP/HC) / Remaining Red & White Days** (`sensor`), **Visual Timer State** (`sensor`), **Smart Night Mode** (`switch`), **Matrix Light** (RGB + brightness + 14 effects: `Tempo`, `Solid`, `Smile`, `Wink`, `Love`, `Cool`, `Party`, `Fire`, `Matrix`, `Plasma`, `Life`, `Rain`, `Gauge`, `Canvas`), **Active/Dim Brightness, PIR Hold, Visual Timer & Power/Solar Gauge** (`number`), **Send Message** (`text`), **Clear Reminder / Check Updates / Reboot** (`button`), and **Firmware** (`update`).
+  - Supports **sticky PIR-gated reminders** (`sticky: true` replays an unread alert whenever someone walks past until cleared), a **64-LED draining hourglass timer**, an **8-column power/solar bar gauge**, **smart night mode** (23:00–06:30), **HP/HC peak shimmer**, and **12 built-in 8×8 icons**.
+  - Publishes a machine-readable capabilities manifest at `GET /api/capabilities` and retained MQTT topic `tempo-glow/capabilities` — see [docs/AI_AGENT_GUIDE.md](docs/AI_AGENT_GUIDE.md) for wiring an AI agent to pilot Tempo Glow via Home Assistant.
+- **Built-in 8×8 Pixel Painter Web UI (`http://tempo-glow.local/`)** — tap or drag on your phone to paint live on the 8×8 matrix, switch effects, send alerts, or start a visual timer with zero external apps.
 - **Dual-Slot OTA Updates with Automatic Rollback**:
   - **Local HTTP push**: `make ota` streams `build/tempo-glow.bin` to `http://tempo-glow.local/ota` (token-authenticated) with a live 8×8 LED progress bar.
   - **GitHub Releases pull**: checks `mbee/tempo-glow` latest release over verified HTTPS and installs on demand (one click from Home Assistant's native **Firmware** update entity, or `POST /ota/github`).

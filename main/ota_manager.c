@@ -2,6 +2,7 @@
 
 #include "app_config.h"
 #include "cJSON.h"
+#include "display.h"
 #include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
@@ -16,6 +17,7 @@
 #include "freertos/task.h"
 #include "mdns.h"
 #include "ota_logic.h"
+#include "web_ui.h"
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +40,7 @@ static struct {
     uint32_t check_interval_hours;
     ota_status_cb_t on_status;
     ota_progress_cb_t on_progress;
+    ota_light_sync_cb_t on_display_changed;
     void *cb_ctx;
 
     SemaphoreHandle_t lock;
@@ -324,12 +327,203 @@ static esp_err_t http_config_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
+static bool parse_hex_rgb(const char *hex, rgb8_t *out) {
+    if (!hex || !out) return false;
+    if (*hex == '#') hex++;
+    if (strlen(hex) < 6) return false;
+    char tmp[7];
+    memcpy(tmp, hex, 6);
+    tmp[6] = '\0';
+    char *end = NULL;
+    unsigned long v = strtoul(tmp, &end, 16);
+    if (!end || *end != '\0') return false;
+    out->r = (uint8_t)((v >> 16) & 0xFF);
+    out->g = (uint8_t)((v >> 8) & 0xFF);
+    out->b = (uint8_t)(v & 0xFF);
+    return true;
+}
+
+static bool recv_small_body(httpd_req_t *req, char *buf, size_t max_len) {
+    if (req->content_len <= 0 || (size_t)req->content_len >= max_len) {
+        return false;
+    }
+    int total = 0;
+    while (total < req->content_len) {
+        int r = httpd_req_recv(req, buf + total, req->content_len - total);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (r <= 0) return false;
+        total += r;
+    }
+    buf[total] = '\0';
+    return true;
+}
+
+static esp_err_t http_web_ui_handler(httpd_req_t *req) {
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    return httpd_resp_send(req, k_web_ui_html, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t http_capabilities_handler(httpd_req_t *req) {
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, k_capabilities_json, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t http_canvas_get_handler(httpd_req_t *req) {
+    rgb8_t px[MATRIX_LEDS];
+    display_get_canvas(px);
+    char resp[420];
+    int pos = snprintf(resp, sizeof(resp), "{\"pixels\":\"");
+    for (int i = 0; i < MATRIX_LEDS && pos + 8 < (int)sizeof(resp); i++) {
+        pos += snprintf(resp + pos, sizeof(resp) - (size_t)pos, "%02x%02x%02x",
+                        px[i].r, px[i].g, px[i].b);
+    }
+    pos += snprintf(resp + pos, sizeof(resp) - (size_t)pos, "\"}\n");
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, resp, pos);
+}
+
+static esp_err_t http_canvas_post_handler(httpd_req_t *req) {
+    char body[640];
+    if (!recv_small_body(req, body, sizeof(body))) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid body");
+        return ESP_FAIL;
+    }
+    cJSON *root = cJSON_Parse(body);
+    if (!root || !cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+        return ESP_FAIL;
+    }
+
+    cJSON *pxs = cJSON_GetObjectItemCaseSensitive(root, "pixels");
+    cJSON *jx = cJSON_GetObjectItemCaseSensitive(root, "x");
+    cJSON *jy = cJSON_GetObjectItemCaseSensitive(root, "y");
+    cJSON *jc = cJSON_GetObjectItemCaseSensitive(root, "color");
+
+    if (cJSON_IsString(pxs) && strlen(pxs->valuestring) >= MATRIX_LEDS * 6) {
+        rgb8_t buf[MATRIX_LEDS];
+        for (int i = 0; i < MATRIX_LEDS; i++) {
+            buf[i] = (rgb8_t){0, 0, 0};
+            parse_hex_rgb(pxs->valuestring + i * 6, &buf[i]);
+        }
+        display_set_canvas(buf, true);
+    } else if (cJSON_IsNumber(jx) && cJSON_IsNumber(jy) && cJSON_IsString(jc)) {
+        rgb8_t col = {0, 0, 0};
+        if (parse_hex_rgb(jc->valuestring, &col)) {
+            display_set_canvas_pixel(jx->valueint, jy->valueint, col, true);
+        }
+    }
+    cJSON_Delete(root);
+
+    if (s_ota.on_display_changed) {
+        s_ota.on_display_changed(s_ota.cb_ctx);
+    }
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"status\":\"ok\"}\n");
+}
+
+static esp_err_t http_effect_post_handler(httpd_req_t *req) {
+    char body[256];
+    if (!recv_small_body(req, body, sizeof(body))) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid body");
+        return ESP_FAIL;
+    }
+    cJSON *root = cJSON_Parse(body);
+    cJSON *eff = root ? cJSON_GetObjectItemCaseSensitive(root, "effect") : NULL;
+    display_effect_t parsed;
+    if (!cJSON_IsString(eff) || !display_effect_from_name(eff->valuestring, &parsed)) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Unknown effect");
+        return ESP_FAIL;
+    }
+    cJSON_Delete(root);
+
+    display_light_state_t light;
+    display_get_light(&light);
+    light.power_on = true;
+    light.effect = parsed;
+    display_set_light(&light);
+    if (s_ota.on_display_changed) {
+        s_ota.on_display_changed(s_ota.cb_ctx);
+    }
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"status\":\"ok\"}\n");
+}
+
+static esp_err_t http_notify_post_handler(httpd_req_t *req) {
+    char body[384];
+    if (!recv_small_body(req, body, sizeof(body))) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid body");
+        return ESP_FAIL;
+    }
+    cJSON *root = cJSON_Parse(body);
+    if (!root || !cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+        return ESP_FAIL;
+    }
+
+    cJSON *clr = cJSON_GetObjectItemCaseSensitive(root, "clear_reminder");
+    if (cJSON_IsTrue(clr)) {
+        display_clear_reminder();
+        cJSON_Delete(root);
+        if (s_ota.on_display_changed) s_ota.on_display_changed(s_ota.cb_ctx);
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"status\":\"ok\"}\n");
+    }
+
+    const char *txt = json_opt_str(root, "text");
+    rgb8_t col = {0, 220, 255};
+    const char *cstr = json_opt_str(root, "color");
+    if (cstr) parse_hex_rgb(cstr, &col);
+    display_icon_t ico = font5x7_parse_icon(json_opt_str(root, "icon"));
+    cJSON *rep = cJSON_GetObjectItemCaseSensitive(root, "repeat");
+    cJSON *spd = cJSON_GetObjectItemCaseSensitive(root, "speed_ms");
+    cJSON *stk = cJSON_GetObjectItemCaseSensitive(root, "sticky");
+    uint8_t repeat = (cJSON_IsNumber(rep) && rep->valueint >= 1 && rep->valueint <= 10)
+                         ? (uint8_t)rep->valueint : 2;
+    uint16_t speed = (cJSON_IsNumber(spd) && spd->valueint >= 35 && spd->valueint <= 300)
+                         ? (uint16_t)spd->valueint : 80;
+    bool sticky = cJSON_IsTrue(stk);
+
+    display_show_notification(txt ? txt : "", col, ico, repeat, speed, sticky);
+    cJSON_Delete(root);
+    if (s_ota.on_display_changed) s_ota.on_display_changed(s_ota.cb_ctx);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"status\":\"ok\"}\n");
+}
+
+static esp_err_t http_timer_post_handler(httpd_req_t *req) {
+    char body[256];
+    if (!recv_small_body(req, body, sizeof(body))) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid body");
+        return ESP_FAIL;
+    }
+    cJSON *root = cJSON_Parse(body);
+    cJSON *sec = root ? cJSON_GetObjectItemCaseSensitive(root, "seconds") : NULL;
+    if (!cJSON_IsNumber(sec) || sec->valueint < 0 || sec->valueint > 86400) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid seconds");
+        return ESP_FAIL;
+    }
+    rgb8_t col = {0, 220, 180};
+    const char *cstr = json_opt_str(root, "color");
+    if (cstr) parse_hex_rgb(cstr, &col);
+    uint32_t dur = (uint32_t)sec->valueint;
+    cJSON_Delete(root);
+
+    display_start_timer(dur, col);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"status\":\"ok\"}\n");
+}
+
 static void start_http_server(void) {
     if (s_ota.server) {
         return;
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 6144;
+    cfg.max_uri_handlers = 14;
     cfg.recv_wait_timeout = 15;
     cfg.send_wait_timeout = 10;
 
@@ -339,15 +533,22 @@ static void start_http_server(void) {
     }
 
     static const httpd_uri_t uris[] = {
-        {.uri = "/health", .method = HTTP_GET, .handler = http_health_handler},
-        {.uri = "/ota", .method = HTTP_POST, .handler = http_ota_push_handler},
-        {.uri = "/ota/github", .method = HTTP_POST, .handler = http_ota_github_handler},
-        {.uri = "/config", .method = HTTP_POST, .handler = http_config_handler},
+        {.uri = "/",                 .method = HTTP_GET,  .handler = http_web_ui_handler},
+        {.uri = "/health",           .method = HTTP_GET,  .handler = http_health_handler},
+        {.uri = "/api/capabilities", .method = HTTP_GET,  .handler = http_capabilities_handler},
+        {.uri = "/api/canvas",       .method = HTTP_GET,  .handler = http_canvas_get_handler},
+        {.uri = "/api/canvas",       .method = HTTP_POST, .handler = http_canvas_post_handler},
+        {.uri = "/api/effect",       .method = HTTP_POST, .handler = http_effect_post_handler},
+        {.uri = "/api/notify",       .method = HTTP_POST, .handler = http_notify_post_handler},
+        {.uri = "/api/timer",        .method = HTTP_POST, .handler = http_timer_post_handler},
+        {.uri = "/ota",              .method = HTTP_POST, .handler = http_ota_push_handler},
+        {.uri = "/ota/github",       .method = HTTP_POST, .handler = http_ota_github_handler},
+        {.uri = "/config",           .method = HTTP_POST, .handler = http_config_handler},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         httpd_register_uri_handler(s_ota.server, &uris[i]);
     }
-    ESP_LOGI(TAG, "Local HTTP OTA/Config server running on port %d", cfg.server_port);
+    ESP_LOGI(TAG, "Local HTTP Web UI, API & OTA server running on port %d", cfg.server_port);
 }
 
 static void start_mdns_once(void) {
@@ -592,6 +793,7 @@ esp_err_t ota_manager_start(const ota_manager_config_t *config) {
     s_ota.check_interval_hours = config->check_interval_hours;
     s_ota.on_status = config->on_status;
     s_ota.on_progress = config->on_progress;
+    s_ota.on_display_changed = config->on_display_changed;
     s_ota.cb_ctx = config->cb_ctx;
     s_ota.status.progress_pct = -1;
 

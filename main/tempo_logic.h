@@ -21,26 +21,40 @@ typedef struct {
     tempo_color_t tomorrow;
     char today_date[12];    /* "YYYY-MM-DD" */
     char tomorrow_date[12]; /* "YYYY-MM-DD" */
-    bool has_data;          /* True after at least one successful fetch */
+    int16_t blue_remaining; /* -1 if unknown */
+    int16_t white_remaining;
+    int16_t red_remaining;
+    bool is_hp;             /* true = Heures Pleines (06:00-22:00), false = Heures Creuses */
+    bool time_synced;       /* true once SNTP time is valid */
+    bool has_data;          /* true after at least one successful fetch */
 } tempo_state_t;
 
 /**
- * Parse a single-day JSON payload from api-couleur-tempo.fr, e.g.:
- * {"dateJour":"2026-11-29","codeJour":1,"periode":"2026-2027","libCouleur":"Bleu"}
- *
- * Returns the parsed tempo_color_t (or TEMPO_COLOR_UNKNOWN on error/unknown).
- * If out_date is non-NULL and out_date_len > 0, writes dateJour if found (else "").
+ * Parse a single-day JSON payload from api-couleur-tempo.fr.
  */
 tempo_color_t tempo_parse_day_json(const char *json, char *out_date, size_t out_date_len);
 
 /**
+ * Parse the /api/stats JSON payload from api-couleur-tempo.fr to extract
+ * remaining Blue / White / Red days in the current Tempo season.
+ */
+bool tempo_parse_stats_json(const char *json,
+                            int16_t *out_blue,
+                            int16_t *out_white,
+                            int16_t *out_red);
+
+/**
+ * Returns true during EDF Tempo Heures Pleines (06:00..21:59 Paris time).
+ */
+bool tempo_is_hp_hour(int local_hour);
+
+/**
+ * Returns true during smart night quiet hours (23:00..06:29 Paris time).
+ */
+bool tempo_is_night_time(int local_hour, int local_min);
+
+/**
  * Compute how many seconds to wait before the next Tempo API refresh.
- *
- * - Exponential backoff on consecutive failures (30s..300s).
- * - Frequent polling (5 min) when tomorrow is still unknown during RTE's
- *   announcement window (10:30–15:00 Paris time) or when today is unknown.
- * - Gentle hourly polling once both colors are known, always aligning to wake
- *   shortly after the 06:00 Paris Tempo day rollover (06:01).
  */
 uint32_t tempo_next_refresh_seconds(const tempo_state_t *state,
                                     const struct tm *local_now,

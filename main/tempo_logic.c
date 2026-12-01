@@ -114,6 +114,54 @@ tempo_color_t tempo_parse_day_json(const char *json, char *out_date, size_t out_
     return TEMPO_COLOR_UNKNOWN;
 }
 
+static bool extract_json_int(const char *json, const char *key, int16_t *out) {
+    const char *val = find_json_field(json, key);
+    if (!val || (!isdigit((unsigned char)*val) && *val != '-')) {
+        return false;
+    }
+    char *endptr = NULL;
+    long n = strtol(val, &endptr, 10);
+    if (endptr == val) {
+        return false;
+    }
+    *out = (int16_t)n;
+    return true;
+}
+
+bool tempo_parse_stats_json(const char *json,
+                            int16_t *out_blue,
+                            int16_t *out_white,
+                            int16_t *out_red) {
+    if (!json) {
+        return false;
+    }
+    int16_t b = -1, w = -1, r = -1;
+    bool ok_b = extract_json_int(json, "joursBleusRestants", &b);
+    bool ok_w = extract_json_int(json, "joursBlancsRestants", &w);
+    bool ok_r = extract_json_int(json, "joursRougesRestants", &r);
+    if (out_blue)  *out_blue = b;
+    if (out_white) *out_white = w;
+    if (out_red)   *out_red = r;
+    return ok_b && ok_w && ok_r;
+}
+
+bool tempo_is_hp_hour(int local_hour) {
+    return (local_hour >= 6 && local_hour < 22);
+}
+
+bool tempo_is_night_time(int local_hour, int local_min) {
+    if (local_hour >= 23) {
+        return true;
+    }
+    if (local_hour < 6) {
+        return true;
+    }
+    if (local_hour == 6 && local_min < 30) {
+        return true;
+    }
+    return false;
+}
+
 static uint32_t seconds_until_time_of_day(const struct tm *now, int target_hour, int target_min) {
     int now_sec = now->tm_hour * 3600 + now->tm_min * 60 + now->tm_sec;
     int target_sec = target_hour * 3600 + target_min * 60;

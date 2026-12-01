@@ -55,22 +55,13 @@ static void ensure_sntp_started(void) {
     }
 }
 
-static esp_err_t fetch_day_endpoint(const char *suffix,
-                                    tempo_color_t *out_color,
-                                    char *out_date,
-                                    size_t out_date_len) {
-    char url[TEMPO_URL_BUF_SIZE];
-    int n = snprintf(url, sizeof(url), "%s/%s", s_tempo.base_url, suffix);
-    if (n <= 0 || (size_t)n >= sizeof(url)) {
-        return ESP_ERR_INVALID_SIZE;
-    }
-
+static esp_err_t http_get_body(const char *url, char *body, size_t body_len) {
     esp_http_client_config_t http_cfg = {
         .url = url,
         .method = HTTP_METHOD_GET,
         .timeout_ms = TEMPO_HTTP_TIMEOUT_MS,
         .crt_bundle_attach = esp_crt_bundle_attach,
-        .user_agent = "tempo-glow-esp32c6/1.0",
+        .user_agent = "tempo-glow-esp32c6/1.2",
     };
 
     esp_http_client_handle_t client = esp_http_client_init(&http_cfg);
@@ -82,7 +73,7 @@ static esp_err_t fetch_day_endpoint(const char *suffix,
 
     esp_err_t err = esp_http_client_open(client, 0);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "HTTP open failed (%s): %s", suffix, esp_err_to_name(err));
+        ESP_LOGW(TAG, "HTTP open failed (%s): %s", url, esp_err_to_name(err));
         esp_http_client_cleanup(client);
         return err;
     }
@@ -91,18 +82,17 @@ static esp_err_t fetch_day_endpoint(const char *suffix,
     int status = esp_http_client_get_status_code(client);
     if (content_len < 0 || status != 200) {
         ESP_LOGW(TAG, "HTTP unexpected status=%d content_len=%lld (%s)",
-                 status, (long long)content_len, suffix);
+                 status, (long long)content_len, url);
         esp_http_client_close(client);
         esp_http_client_cleanup(client);
         return ESP_FAIL;
     }
 
-    char body[TEMPO_RESP_BUF_SIZE];
     size_t total = 0;
-    while (total + 1 < sizeof(body)) {
-        int r = esp_http_client_read(client, body + total, (int)(sizeof(body) - 1 - total));
+    while (total + 1 < body_len) {
+        int r = esp_http_client_read(client, body + total, (int)(body_len - 1 - total));
         if (r < 0) {
-            ESP_LOGW(TAG, "HTTP read error (%s)", suffix);
+            ESP_LOGW(TAG, "HTTP read error (%s)", url);
             esp_http_client_close(client);
             esp_http_client_cleanup(client);
             return ESP_FAIL;
@@ -116,28 +106,76 @@ static esp_err_t fetch_day_endpoint(const char *suffix,
 
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
+    return ESP_OK;
+}
+
+static esp_err_t fetch_day_endpoint(const char *suffix,
+                                    tempo_color_t *out_color,
+                                    char *out_date,
+                                    size_t out_date_len) {
+    char url[TEMPO_URL_BUF_SIZE];
+    int n = snprintf(url, sizeof(url), "%s/%s", s_tempo.base_url, suffix);
+    if (n <= 0 || (size_t)n >= sizeof(url)) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    char body[TEMPO_RESP_BUF_SIZE];
+    esp_err_t err = http_get_body(url, body, sizeof(body));
+    if (err != ESP_OK) {
+        return err;
+    }
 
     ESP_LOGD(TAG, "GET /%s -> %s", suffix, body);
     *out_color = tempo_parse_day_json(body, out_date, out_date_len);
     return ESP_OK;
 }
 
+static void fetch_stats_endpoint(tempo_state_t *state) {
+    /* Derive "<api_root>/stats" from "<api_root>/jourTempo" */
+    char url[TEMPO_URL_BUF_SIZE];
+    const char *jt = strstr(s_tempo.base_url, "/jourTempo");
+    if (jt) {
+        size_t root_len = (size_t)(jt - s_tempo.base_url);
+        if (root_len + sizeof("/stats") >= sizeof(url)) {
+            return;
+        }
+        memcpy(url, s_tempo.base_url, root_len);
+        strcpy(url + root_len, "/stats");
+    } else {
+        snprintf(url, sizeof(url), "https://www.api-couleur-tempo.fr/api/stats");
+    }
+
+    char body[TEMPO_RESP_BUF_SIZE];
+    if (http_get_body(url, body, sizeof(body)) == ESP_OK) {
+        int16_t b = -1, w = -1, r = -1;
+        if (tempo_parse_stats_json(body, &b, &w, &r)) {
+            state->blue_remaining = b;
+            state->white_remaining = w;
+            state->red_remaining = r;
+            ESP_LOGI(TAG, "Season remaining: blue=%d, white=%d, red=%d", b, w, r);
+        }
+    }
+}
+
 static void tempo_task(void *arg) {
     (void)arg;
 
-    tempo_state_t state = {0};
+    tempo_state_t state = {
+        .blue_remaining = -1,
+        .white_remaining = -1,
+        .red_remaining = -1,
+        .is_hp = true,
+    };
     uint8_t consecutive_failures = 0;
 
     while (true) {
         if (!atomic_load(&s_tempo.wifi_connected)) {
-            /* Sleep until Wi-Fi notifies us */
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000));
             continue;
         }
 
         ensure_sntp_started();
 
-        /* Give SNTP a short opportunity on first boot without blocking display updates */
         if (!is_time_synced()) {
             esp_netif_sntp_sync_wait(pdMS_TO_TICKS(3000));
         }
@@ -151,6 +189,16 @@ static void tempo_task(void *arg) {
         esp_err_t err_tomorrow =
             fetch_day_endpoint("tomorrow", &tomorrow_c, tomorrow_date, sizeof(tomorrow_date));
 
+        time_t now = 0;
+        struct tm local_now = {0};
+        bool synced = is_time_synced();
+        if (synced) {
+            time(&now);
+            localtime_r(&now, &local_now);
+            state.is_hp = tempo_is_hp_hour(local_now.tm_hour);
+            state.time_synced = true;
+        }
+
         bool ok = (err_today == ESP_OK && err_tomorrow == ESP_OK);
         if (ok) {
             state.today = today_c;
@@ -160,9 +208,12 @@ static void tempo_task(void *arg) {
             state.has_data = true;
             consecutive_failures = 0;
 
-            ESP_LOGI(TAG, "Tempo updated: today=%s (%s), tomorrow=%s (%s)",
+            fetch_stats_endpoint(&state);
+
+            ESP_LOGI(TAG, "Tempo updated: today=%s (%s), tomorrow=%s (%s), period=%s",
                      tempo_color_name(state.today), state.today_date,
-                     tempo_color_name(state.tomorrow), state.tomorrow_date);
+                     tempo_color_name(state.tomorrow), state.tomorrow_date,
+                     state.is_hp ? "HP" : "HC");
         } else {
             if (consecutive_failures < 255) {
                 consecutive_failures++;
@@ -176,19 +227,18 @@ static void tempo_task(void *arg) {
             s_tempo.on_update(&state, ok, s_tempo.cb_ctx);
         }
 
-        time_t now = 0;
-        struct tm local_now = {0};
-        bool synced = is_time_synced();
-        if (synced) {
-            time(&now);
-            localtime_r(&now, &local_now);
-        }
-
         uint32_t wait_sec = tempo_next_refresh_seconds(&state, &local_now, synced, consecutive_failures);
+        /* Also wake promptly at 22:00 (HC start) if currently HP and close to 22:00 */
+        if (synced && state.is_hp) {
+            int now_sec = local_now.tm_hour * 3600 + local_now.tm_min * 60 + local_now.tm_sec;
+            int hc_sec = 22 * 3600 + 5;
+            if (now_sec < hc_sec && (uint32_t)(hc_sec - now_sec) < wait_sec) {
+                wait_sec = (uint32_t)(hc_sec - now_sec);
+            }
+        }
         ESP_LOGI(TAG, "Next Tempo refresh in %lu s (time_synced=%d)",
                  (unsigned long)wait_sec, synced ? 1 : 0);
 
-        /* Wait until timer expires or Wi-Fi reconnect notification arrives */
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_sec * 1000U));
     }
 }

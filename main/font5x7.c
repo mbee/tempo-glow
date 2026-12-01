@@ -161,6 +161,12 @@ display_icon_t font5x7_parse_icon(const char *name) {
     if (eq_icase(name, "check") || eq_icase(name, "ok"))   return DISPLAY_ICON_CHECK;
     if (eq_icase(name, "heart"))  return DISPLAY_ICON_HEART;
     if (eq_icase(name, "washer") || eq_icase(name, "laundry")) return DISPLAY_ICON_WASHER;
+    if (eq_icase(name, "rain") || eq_icase(name, "umbrella"))  return DISPLAY_ICON_RAIN;
+    if (eq_icase(name, "sun") || eq_icase(name, "solar"))      return DISPLAY_ICON_SUN;
+    if (eq_icase(name, "trash") || eq_icase(name, "bin"))      return DISPLAY_ICON_TRASH;
+    if (eq_icase(name, "door") || eq_icase(name, "garage"))    return DISPLAY_ICON_DOOR;
+    if (eq_icase(name, "moon") || eq_icase(name, "night"))     return DISPLAY_ICON_MOON;
+    if (eq_icase(name, "bolt") || eq_icase(name, "power"))     return DISPLAY_ICON_BOLT;
     return DISPLAY_ICON_NONE;
 }
 
@@ -183,6 +189,24 @@ static const uint8_t k_icon_heart[8] = {
 static const uint8_t k_icon_washer[8] = {
     0x7E, 0x7E, 0x42, 0x5A, 0x66, 0x5A, 0x42, 0x7E,
 };
+static const uint8_t k_icon_rain[8] = {
+    0x18, 0x3C, 0x7E, 0xFF, 0x00, 0x54, 0x28, 0x54,
+};
+static const uint8_t k_icon_sun[8] = {
+    0x91, 0x42, 0x3C, 0x7E, 0x7E, 0x3C, 0x42, 0x89,
+};
+static const uint8_t k_icon_trash[8] = {
+    0x18, 0xFF, 0x42, 0x5A, 0x5A, 0x5A, 0x5A, 0x7E,
+};
+static const uint8_t k_icon_door[8] = {
+    0x7E, 0x42, 0x42, 0x46, 0x46, 0x42, 0x42, 0x7E,
+};
+static const uint8_t k_icon_moon[8] = {
+    0x1C, 0x38, 0x70, 0x70, 0x70, 0x70, 0x38, 0x1C,
+};
+static const uint8_t k_icon_bolt[8] = {
+    0x08, 0x18, 0x30, 0x7E, 0x7E, 0x0C, 0x18, 0x10,
+};
 
 const uint8_t *font5x7_icon_bitmap(display_icon_t icon) {
     switch (icon) {
@@ -192,6 +216,12 @@ const uint8_t *font5x7_icon_bitmap(display_icon_t icon) {
         case DISPLAY_ICON_CHECK:  return k_icon_check;
         case DISPLAY_ICON_HEART:  return k_icon_heart;
         case DISPLAY_ICON_WASHER: return k_icon_washer;
+        case DISPLAY_ICON_RAIN:   return k_icon_rain;
+        case DISPLAY_ICON_SUN:    return k_icon_sun;
+        case DISPLAY_ICON_TRASH:  return k_icon_trash;
+        case DISPLAY_ICON_DOOR:   return k_icon_door;
+        case DISPLAY_ICON_MOON:   return k_icon_moon;
+        case DISPLAY_ICON_BOLT:   return k_icon_bolt;
         default:                  return NULL;
     }
 }

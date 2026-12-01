@@ -18,6 +18,7 @@ typedef struct {
 
 typedef void (*ota_status_cb_t)(const ota_status_t *status, void *ctx);
 typedef void (*ota_progress_cb_t)(int pct, void *ctx); /* -1 = ended/idle, 0..100 = flashing */
+typedef void (*ota_light_sync_cb_t)(void *ctx);
 
 typedef struct {
     const char *mdns_hostname;
@@ -25,6 +26,7 @@ typedef struct {
     uint32_t check_interval_hours;  /* 0 = manual only */
     ota_status_cb_t on_status;
     ota_progress_cb_t on_progress;
+    ota_light_sync_cb_t on_display_changed; /* Notify HA when Web UI changes mode/canvas */
     void *cb_ctx;
 } ota_manager_config_t;
 
